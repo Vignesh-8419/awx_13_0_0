@@ -45,6 +45,7 @@ from awx.main.models.events import (
 from awx.main.models.workflow import WorkflowJobTemplate
 from awx.main.models.ad_hoc_commands import AdHocCommand
 from awx.main.models.execution_environments import ExecutionEnvironment
+from awx.main.tasks.system import load_credential_types_feature, load_inventory_plugins
 from awx.main.utils import is_testing
 
 __SWAGGER_REQUESTS__ = {}
@@ -895,3 +896,9 @@ def control_plane_execution_environment():
 @pytest.fixture
 def default_job_execution_environment():
     return ExecutionEnvironment.objects.create(name="Default Job EE", managed=False)
+
+
+@pytest.fixture
+def setup_awx_plugins():
+    load_credential_types_feature()
+    load_inventory_plugins()
