@@ -16,6 +16,7 @@ from datetime import datetime
 
 # Django
 from django.conf import settings
+from django.apps import apps
 from django.db import connection, transaction, DatabaseError, IntegrityError
 from django.db.models.fields.related import ForeignKey
 from django.utils.timezone import now, timedelta
@@ -53,12 +54,14 @@ from awx.main.models import (
     SmartInventoryMembership,
     Job,
     convert_jsonfields,
+    CredentialType,
 )
+from awx.main.models.inventory import InventorySourceOptions
 from awx.main.constants import ACTIVE_STATES, ERROR_STATES
 from awx.main.dispatch.publish import task
 from awx.main.dispatch import get_task_queuename, reaper
-from awx.main.utils.common import ignore_inventory_computed_fields, ignore_inventory_group_removal
-
+from awx.main.utils.common import ignore_inventory_computed_fields, ignore_inventory_group_removal, load_all_entry_points_for
+from awx.main.utils.migration import is_database_synchronized
 from awx.main.utils.reload import stop_local_services
 from awx.main.utils.pglock import advisory_lock
 from awx.main.tasks.helpers import is_run_threshold_reached
@@ -69,6 +72,8 @@ from awx.conf import settings_registry
 from awx.main.analytics.subsystem_metrics import DispatcherMetrics
 
 from rest_framework.exceptions import PermissionDenied
+
+from awx_plugins.interfaces._temporary_private_licensing_api import detect_server_product_name
 
 logger = logging.getLogger('awx.main.tasks.system')
 
@@ -87,6 +92,8 @@ def dispatch_startup():
         write_receptor_config()
 
     try:
+        load_inventory_plugins()
+        load_credential_types_feature()
         convert_jsonfields()
     except Exception:
         logger.exception("Failed json field conversion, skipping.")
@@ -132,6 +139,36 @@ def inform_cluster_of_shutdown():
         logger.warning('Normal shutdown signal for instance {}, removed self from capacity pool.'.format(this_inst.hostname))
     except Exception:
         logger.exception('Encountered problem with normal shutdown signal.')
+
+
+def load_inventory_plugins():
+    with advisory_lock('load_inventory_plugins', wait=False) as acquired:
+        if not acquired:
+            return
+
+        is_awx = detect_server_product_name() == 'AWX'
+        extra_entry_point_groups = () if is_awx else ('inventory.supported',)
+        entry_points = load_all_entry_points_for(['inventory', *extra_entry_point_groups])
+
+        for entry_point_name, entry_point in entry_points.items():
+            cls = entry_point.load()
+            InventorySourceOptions.injectors[entry_point_name] = cls
+
+
+def load_credential_types_feature():
+    """
+    Create CredentialType records for any discovered credentials.
+    """
+    if os.environ.get('AWX_SKIP_CREDENTIAL_TYPES_DISCOVER', None):
+        logger.info('Credential type loading disabled, skipping')
+        return
+
+    with advisory_lock('load_inventory_plugins', wait=False) as acquired:
+        if not acquired:
+            return
+
+        if is_database_synchronized():
+            CredentialType.setup_tower_managed_defaults(app_config=apps.get_app_config('main'))
 
 
 @task(queue=get_task_queuename)

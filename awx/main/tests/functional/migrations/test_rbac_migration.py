@@ -5,7 +5,7 @@ from awx.main.models import UnifiedJobTemplate, InventorySource, Inventory, JobT
 
 
 @pytest.mark.django_db
-def test_implied_organization_subquery_inventory():
+def test_implied_organization_subquery_inventory(setup_awx_plugins):
     orgs = []
     for i in range(3):
         orgs.append(Organization.objects.create(name='foo{}'.format(i)))
