@@ -160,3 +160,6 @@ _readthedocs/
 
 # Pyenv
 .python-version
+
+# pipenv
+Pipfile*
